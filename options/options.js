@@ -60,5 +60,4 @@ async function loadOptions() {
     console.log(self.id + " options loaded");
 }
 
-
 _init()
