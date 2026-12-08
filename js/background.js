@@ -5,28 +5,9 @@ const kTST_ID = 'treestyletab@piro.sakura.ne.jp';
 async function _init() {
     const gettingSelf = await browser.management.getSelf();
     console.log(gettingSelf.id + " loading");
-    await loadOptions(gettingSelf);
-
-    let registrationTimeout = 0;
-    function timeout(ms) {
-        return new Promise(resolve => setTimeout(resolve, ms));
-    }
-    while (registrationStatus === false) {
-        // try multiple times to register, slowly backing off to once every 5 seconds
-        await timeout(registrationTimeout);
-        console.log(gettingSelf.id + " registering to " + kTST_ID);
-        try {
-            if (await browser.runtime.sendMessage(kTST_ID, { type: 'ping' })) {
-                await registerToTST();
-            }
-        } catch (exc) {
-            console.log(gettingSelf.id + " registering to " + kTST_ID + " failed " + exc);
-        }
-        registrationTimeout = Math.min((registrationTimeout + 1000), 5000);
-    }
-
     self.setInterval(() => browser.runtime.getPlatformInfo(), 2e4);
-    await setupTSTScrolling();
+    await loadOptions(gettingSelf);
+    await registerToTST();
     browser.storage.onChanged.addListener(reloadOptions);
     browser.runtime.onMessageExternal.addListener(onMessageExternal);
 }
@@ -95,24 +76,46 @@ async function reloadOptions(options) {
 
 async function registerToTST() {
     const gettingSelf = await browser.management.getSelf();
-    try {
-        let result = await browser.runtime.sendMessage(kTST_ID, {
-            type: 'register-self',
-            name: gettingSelf.id,
-            listeningTypes: ['scrolled', 'tab-clicked', 'ready'],
-        });
-        if (result != null) {
-            console.log(gettingSelf.id +  " registration successful");
-            registrationStatus = true;
-            return true;
+    let registrationTimeout = 0;
+
+    function timeout(ms) {
+        return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    while (registrationStatus === false) {
+        // try multiple times to register, slowly backing off to once every 5 seconds
+        await timeout(registrationTimeout);
+        console.log(gettingSelf.id + " registering to " + kTST_ID);
+        try {
+            // await browser.runtime.sendMessage(kTST_ID, {type: 'unregister-self'})
+            if (await browser.runtime.sendMessage(kTST_ID, { type: 'ping' })) {
+                try {
+                    let result = await browser.runtime.sendMessage(kTST_ID, {
+                        type: 'register-self',
+                        name: gettingSelf.id,
+                        lightTree: true,
+                        listeningTypes: ['scrolled', 'tab-clicked', 'ready'],
+                    });
+
+                    if (result != null) {
+                        console.log(gettingSelf.id + " registration successful " + registrationTimeout);
+                        registrationStatus = true;
+                        await setupTSTScrolling();
+                        return true;
+                    }
+                    else {
+                        console.log(gettingSelf.id + " registration failed " + registrationTimeout);
+                        return false;
+                    }
+                } catch (exc) {
+                    console.log(gettingSelf.id + " registration failed with " + exc + " " + registrationTimeout);
+                    return false;
+                }
+            }
+        } catch (exc) {
+            console.log(gettingSelf.id + " registering to " + kTST_ID + " failed " + exc + " " + registrationTimeout);
         }
-        else {
-            console.log(gettingSelf.id +  " registration failed");
-            return false;
-        }
-    } catch (exc) {
-        console.log(gettingSelf.id + " registration failed with " + exc);
-        return false;
+        registrationTimeout = Math.min((registrationTimeout + 1000), 5000);
     }
 }
 
@@ -159,15 +162,18 @@ async function onMessageExternal(aMessage, aSender) {
                     return await handleTabClick(aMessage);
                 case ('ready'):
                     console.log(gettingSelf.id + " re-registering due to ready message");
+                    registrationStatus = false;
                     return await registerToTST();
                 case ('permissions-changed'):
                     console.log(gettingSelf.id + " re-registering due to permissions-changed message");
+                    registrationStatus = false;
                     return await registerToTST();
                 default:
                     return false;
             }
         });
     } catch (exc) {
+        registrationStatus = false;
         console.error(gettingSelf.id + " onMessageExternal failed with " + exc);
     }
 
